@@ -30,6 +30,7 @@ export default function Header({ locale }: HeaderProps) {
         {/* Desktop nav */}
         <nav className="hidden md:flex items-center gap-6 text-sm text-zinc-300">
           <Link href="/" className="hover:text-white transition-colors">{t('nav.home')}</Link>
+          <Link href="/events" className="hover:text-white transition-colors">{t('nav.events')}</Link>
           <Link href="/search" className="hover:text-white transition-colors">{t('nav.movies')}</Link>
           <Link href="/search" className="hover:text-white transition-colors">{t('nav.cinemas')}</Link>
         </nav>
@@ -58,6 +59,7 @@ export default function Header({ locale }: HeaderProps) {
       {menuOpen && (
         <div className="md:hidden border-t border-zinc-800 bg-zinc-950 px-4 py-3 flex flex-col gap-3 text-sm text-zinc-300">
           <Link href="/" onClick={() => setMenuOpen(false)} className="hover:text-white">{t('nav.home')}</Link>
+          <Link href="/events" onClick={() => setMenuOpen(false)} className="hover:text-white">{t('nav.events')}</Link>
           <Link href="/search" onClick={() => setMenuOpen(false)} className="hover:text-white">{t('nav.movies')}</Link>
           <Link href="/search" onClick={() => setMenuOpen(false)} className="hover:text-white">{t('nav.cinemas')}</Link>
         </div>

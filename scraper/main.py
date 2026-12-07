@@ -277,50 +277,33 @@ async def scrape_taj_cinemas(cinema: dict) -> list[dict] | None:
                 title_en = re.sub(r'[-\s]*TAJCLASS\s*$', '', title_en, flags=re.IGNORECASE).strip()
                 if title_en == title_en.upper():
                     title_en = title_en.title()
+                if title_en.lower() in ('book tickets', 'taj cinemas', 'movies'):
+                    continue  # generic page title, not a film
 
-                # ── Build date_id → YYYY-MM-DD from the tab navigation ─────────
-                # HTML: <a href="#date-748">Sun\n    17</a>
-                date_id_to_date: dict[str, str] = {}
-                for dm in re.finditer(r'href="#date-(\d+)"[^>]*>([\s\S]{0,120}?)</a', movie_html, re.IGNORECASE):
-                    date_id   = dm.group(1)
-                    tab_inner = dm.group(2)
-                    day_m     = re.search(r'(\d{1,2})', tab_inner)
-                    if not day_m:
-                        continue
-                    day = int(day_m.group(1))
-                    try:
-                        candidate = today.replace(day=day)
-                        if candidate.date() < (today - timedelta(days=1)).date():
-                            raise ValueError('past')
-                    except ValueError:
-                        # Month rollover
-                        m_ = today.month + 1 if today.month < 12 else 1
-                        y_ = today.year if today.month < 12 else today.year + 1
-                        try:
-                            candidate = today.replace(year=y_, month=m_, day=day)
-                        except ValueError:
-                            continue
-                    date_str = candidate.strftime('%Y-%m-%d')
-                    if today_str <= date_str <= max_date_str:
-                        date_id_to_date[date_id] = date_str
-
-                if not date_id_to_date:
-                    continue
-
-                # ── Extract ALL booking links (date_id is in the URL itself) ────
-                # href="/movies/982/book/748/46788" → date_id=748, session_id=46788
-                # href text (inner) → time like "16:00"
+                # ── Extract ALL booking links ───────────────────────────────────
+                # Each link carries its own date (Dec 2026 layout):
+                # <a href=".../movies/1196/book/960/59083" class="preview-showtime is-past"
+                #    ... data-actual-date="2026-12-07" data-session-id="59083"> 14:00 </a>
+                # Links marked is-past have already started and are skipped.
                 count_before = len(all_showtimes)
+                show_dates: set[str] = set()
                 for bm in re.finditer(
-                    rf'href=["\'](?:https://tajcinemas\.com)?/movies/{movie_id}/book/(\d+)/(\d+)["\'][^>]*>\s*(\d{{2}}:\d{{2}})\s*<',
+                    rf'<a\s+href=["\'](?:https://tajcinemas\.com)?/movies/{movie_id}/book/(\d+)/(\d+)["\']([^>]*)>\s*(\d{{1,2}}:\d{{2}})\s*<',
                     movie_html,
                 ):
                     date_id    = bm.group(1)
                     session_id = bm.group(2)
-                    time_str   = bm.group(3)
-                    show_date  = date_id_to_date.get(date_id)
-                    if not show_date:
+                    attrs      = bm.group(3)
+                    time_str   = bm.group(4).zfill(5)
+                    if 'is-past' in attrs:
                         continue
+                    dm = re.search(r'data-actual-date=["\'](\d{4}-\d{2}-\d{2})', attrs)
+                    if not dm:
+                        continue
+                    show_date = dm.group(1)
+                    if not (today_str <= show_date <= max_date_str):
+                        continue
+                    show_dates.add(show_date)
                     all_showtimes.append({
                         'movie_title_en': title_en,
                         'movie_title_ar':  None,
@@ -330,7 +313,7 @@ async def scrape_taj_cinemas(cinema: dict) -> list[dict] | None:
                         'language':        'English',
                         'booking_url':     f'https://tajcinemas.com/movies/{movie_id}/book/{date_id}/{session_id}',
                     })
-                print(f'  >> {title_en}: {len(all_showtimes) - count_before} showtimes across {len(date_id_to_date)} date(s)')
+                print(f'  >> {title_en}: {len(all_showtimes) - count_before} showtimes across {len(show_dates)} date(s)')
 
             print(f'  >> Extracted {len(all_showtimes)} showtime(s) from tajcinemas.com')
             return all_showtimes if all_showtimes else None
@@ -339,6 +322,73 @@ async def scrape_taj_cinemas(cinema: dict) -> list[dict] | None:
         err = str(e).encode('ascii', errors='replace').decode('ascii')
         print(f'  ERR scrape_taj_cinemas: {err}')
         import traceback; traceback.print_exc()
+        return None
+
+
+async def scrape_cinema_ain(cinema: dict) -> tuple[list[dict], dict[str, dict]] | None:
+    """
+    Cinema Ain (cinemaain.com) publishes its programme as JSON:
+      /now-showing-movies  -> films with synopsis, poster, runtime, rating
+      /movie-shows/{id}    -> individual showings
+    Returns (showtimes, movie_meta) where movie_meta carries the cinema's own
+    film details so save_to_supabase can skip TMDB for these (mostly local) films.
+    """
+    import aiohttp
+    base = 'https://api.cinemaain.com/api/v3/external'
+    headers = {
+        'User-Agent': random.choice(USER_AGENTS),
+        'Accept': 'application/json',
+        'Origin': 'https://www.cinemaain.com',
+        'Referer': 'https://www.cinemaain.com/',
+    }
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f'{base}/now-showing-movies', params={'user_lang_id': 1},
+                                   headers=headers, timeout=aiohttp.ClientTimeout(total=30)) as resp:
+                if resp.status != 200:
+                    print(f'  ERR HTTP {resp.status} from Cinema Ain feed')
+                    return None
+                films = ((await resp.json(content_type=None)).get('Records') or {}).get('data') or []
+            print(f'  >> Found {len(films)} film(s) in Cinema Ain feed')
+
+            showtimes: list[dict] = []
+            movie_meta: dict[str, dict] = {}
+            for f in films:
+                title = (f.get('movie_title') or '').strip()
+                if not title:
+                    continue
+                content = (f.get('altMovieContent') or [{}])[0]
+                rating = (f.get('rating') or 'NR').upper().replace('PG13', 'PG-13')
+                movie_meta[title] = {
+                    'poster_url':    content.get('artwork'),
+                    'synopsis_en':   content.get('mc_plot') or None,
+                    'duration_mins': f.get('mrrdr_runtime'),
+                    'age_rating':    rating,
+                    'genre_tags':    [g for g in [f.get('genre_name')] if g],
+                }
+                await asyncio.sleep(0.3)
+                async with session.get(f'{base}/movie-shows/{f["movie_id"]}', headers=headers,
+                                       timeout=aiohttp.ClientTimeout(total=30)) as resp:
+                    if resp.status != 200:
+                        continue
+                    shows = ((await resp.json(content_type=None)).get('Records') or {}).get('data') or []
+                for s in shows:
+                    if s.get('ss_is_active') != 'Y' or not s.get('ss_start_date') or not s.get('ss_start_show_time'):
+                        continue
+                    showtimes.append({
+                        'movie_title_en': title,
+                        'movie_title_ar': None,
+                        'show_date':      s['ss_start_date'][:10],
+                        'show_time':      s['ss_start_show_time'][:5],
+                        'screen_type':    (s.get('mf_name') or '2D').upper(),
+                        'language':       'Arabic' if s.get('movie_lang_iso_2') == 'AR' else 'English',
+                        'booking_url':    'https://www.cinemaain.com/en/films',
+                    })
+                print(f'  >> {title}: {len(shows)} show(s)')
+            return (showtimes, movie_meta) if showtimes else None
+    except Exception as e:
+        err = str(e).encode('ascii', errors='replace').decode('ascii')
+        print(f'  ERR scrape_cinema_ain: {err}')
         return None
 
 
@@ -687,13 +737,13 @@ HTML (chunk {chunk_num}):
 {chunk}"""
 
     response = await anthropic_client.messages.create(
-        model='claude-sonnet-4-5',
+        model='claude-sonnet-5-5',
         max_tokens=16000,
         system='You are a data extraction assistant. Extract cinema showtime data from HTML and return ONLY valid JSON, no other text.',
         messages=[{'role': 'user', 'content': prompt}],
     )
 
-    raw = response.content[0].text.strip()
+    raw = ''.join(b.text for b in response.content if b.type == 'text').strip()
     raw = re.sub(r'^```(?:json)?\s*', '', raw)
     raw = re.sub(r'\s*```$', '', raw)
 
@@ -794,12 +844,12 @@ Field formats:
 
     try:
         response = await anthropic_client.messages.create(
-            model='claude-sonnet-4-5',
+            model='claude-sonnet-5-5',
             max_tokens=1024,
             system='You are a movie database assistant. Return only valid JSON.',
             messages=[{'role': 'user', 'content': prompt}],
         )
-        raw = response.content[0].text.strip()
+        raw = ''.join(b.text for b in response.content if b.type == 'text').strip()
         raw = re.sub(r'^```(?:json)?\s*', '', raw)
         raw = re.sub(r'\s*```$', '', raw)
         claude_data = json.loads(raw)
@@ -896,10 +946,15 @@ async def save_to_supabase(
     start_time: float,
     poster_map: dict[str, str] | None = None,
     elcinema_data: dict[int, dict] | None = None,
+    movie_meta: dict[str, dict] | None = None,
 ) -> None:
     """
     Upserts movies, inserts showtimes, and writes a scraper_log entry.
+    movie_meta: optional {title_en: {poster_url, synopsis_en, duration_mins, age_rating,
+    genre_tags}} from a cinema's own data feed. Titles in it skip the TMDB lookup
+    (avoids TMDB matching a local short film to an unrelated movie).
     """
+    movie_meta = movie_meta or {}
     if not showtimes:
         supabase.table('scraper_logs').insert({
             'cinema_id':       cinema['id'],
@@ -969,7 +1024,10 @@ async def save_to_supabase(
         )
 
         # ── Fetch TMDB data early — needed for TMDB-ID dedup ─────────────────
-        tmdb_data = await fetch_tmdb_data(normalize_title(title_en))
+        if title_en in movie_meta:
+            tmdb_data = {'tmdb_id': None, **movie_meta[title_en]}
+        else:
+            tmdb_data = await fetch_tmdb_data(normalize_title(title_en))
         tmdb_id   = (tmdb_data or {}).get('tmdb_id')
         poster_url = (tmdb_data or {}).get('poster_url')
         if poster_url:
@@ -1304,6 +1362,22 @@ async def run_scraper_for_cinema(cinema: dict) -> None:
     url = cinema.get('scraper_url', '')
 
     try:
+        # ── Non-cinema venues (theatres etc.): events scrapers ────────────────
+        if cinema.get('venue_type', 'cinema') != 'cinema':
+            from events import run_events_venue
+            await run_events_venue(supabase, anthropic_client, cinema)
+            return
+
+        # ── Cinema Ain: public JSON feed, no Claude needed ────────────────────
+        if 'cinemaain.com' in url:
+            result = await scrape_cinema_ain(cinema)
+            if not result:
+                handle_scrape_failure(cinema, 'Cinema Ain feed returned nothing', start)
+                return
+            showtimes, movie_meta = result
+            await save_to_supabase(showtimes, cinema, start, movie_meta=movie_meta)
+            return
+
         # ── Taj Cinemas: custom direct parser, no Claude ──────────────────────
         if 'tajcinemas.com' in url:
             showtimes = await scrape_taj_cinemas(cinema)
@@ -1372,7 +1446,14 @@ async def run_all_scrapers() -> None:
     except Exception as e:
         print(f'WARN Could not clean old showtimes: {e}')
 
-    result = supabase.table('cinemas').select('*').eq('active', True).execute()
+    # Optional: python main.py --only cinema-ain,rainbow-theater
+    # (runs just those venues, even if they are switched off)
+    import sys
+    if '--only' in sys.argv:
+        wanted = sys.argv[sys.argv.index('--only') + 1].split(',')
+        result = supabase.table('cinemas').select('*').in_('slug', wanted).execute()
+    else:
+        result = supabase.table('cinemas').select('*').eq('active', True).execute()
     cinemas = result.data
 
     if not cinemas:

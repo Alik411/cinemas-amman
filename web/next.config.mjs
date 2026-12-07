@@ -10,6 +10,7 @@ const nextConfig = {
       { protocol: 'https', hostname: '**.supabase.co' },
       { protocol: 'https', hostname: 'image.tmdb.org' },
       { protocol: 'https', hostname: '**.elcinema.com' },
+      { protocol: 'https', hostname: 'api.cinemaain.com' },
     ],
   },
 }

@@ -12,7 +12,36 @@ export interface Cinema {
   website_url: string | null
   scraper_url: string
   active: boolean
+  venue_type: string
   created_at: string
+}
+
+export interface EventDate {
+  id: string
+  event_date: string
+  start_time: string | null
+}
+
+export interface Event {
+  id: string
+  venue_id: string
+  source_event_id: string
+  slug: string
+  title_en: string
+  title_ar: string | null
+  category: string
+  description_en: string | null
+  description_ar: string | null
+  image_url: string | null
+  source_url: string | null
+  booking_url: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface EventWithDetails extends Event {
+  cinemas: Pick<Cinema, 'name_en' | 'name_ar' | 'slug' | 'address_en' | 'address_ar' | 'google_maps_url'> | null
+  event_dates: EventDate[]
 }
 
 export interface Movie {

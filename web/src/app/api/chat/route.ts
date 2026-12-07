@@ -61,13 +61,13 @@ Rules:
     ]
 
     const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5',
+      model: 'claude-sonnet-5-5',
       max_tokens: 512,
       system: systemPrompt,
       messages,
     })
 
-    const reply = response.content[0].type === 'text' ? response.content[0].text : ''
+    const reply = response.content.filter(b => b.type === 'text').map(b => b.text).join('')
     return NextResponse.json({ reply })
 
   } catch (error) {

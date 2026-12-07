@@ -6,6 +6,8 @@ import { toJordanDate, formatTime12h } from '@/lib/utils'
 import Header from '@/components/Header'
 import ChatBot from '@/components/ChatBot'
 import MovieCard from '@/components/MovieCard'
+import EventCard from '@/components/EventCard'
+import { getUpcomingEvents, addDays } from '@/lib/events'
 import { MapPin, ArrowLeft, ExternalLink } from 'lucide-react'
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
@@ -41,6 +43,10 @@ export default async function CinemaPage({ params }: { params: Promise<{ slug: s
     .eq('cinema_id', cinema.id)
     .eq('show_date', today)
     .order('show_time')
+
+  const venueEvents = (await getUpcomingEvents(supabase, today, addDays(today, 60)))
+    .filter(e => e.venue_id === cinema.id)
+  const isTheatre = cinema.venue_type && cinema.venue_type !== 'cinema'
 
   const isArabic = locale === 'ar'
   const name = isArabic ? cinema.name_ar : cinema.name_en
@@ -99,9 +105,20 @@ export default async function CinemaPage({ params }: { params: Promise<{ slug: s
           </div>
         </div>
 
+        {venueEvents.length > 0 && (
+          <>
+            <h2 className="text-xl font-bold mb-4">{t('events.upcomingHere')}</h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mb-10">
+              {venueEvents.map(e => (
+                <EventCard key={e.id} event={e} locale={locale} categoryLabel={t(`events.categories.${e.category}`)} />
+              ))}
+            </div>
+          </>
+        )}
+
         {/* Now showing */}
-        <h2 className="text-xl font-bold mb-4">{t('cinema.nowShowing')}</h2>
-        {movieMap.size === 0 ? (
+        {!(isTheatre && movieMap.size === 0) && <h2 className="text-xl font-bold mb-4">{t('cinema.nowShowing')}</h2>}
+        {isTheatre && movieMap.size === 0 ? null : movieMap.size === 0 ? (
           <p className="text-zinc-500 text-center py-12">{t('cinema.noMovies')}</p>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">

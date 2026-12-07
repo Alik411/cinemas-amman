@@ -4,6 +4,8 @@ import { toJordanDate } from '@/lib/utils'
 import Header from '@/components/Header'
 import ChatBot from '@/components/ChatBot'
 import MoviesSection from '@/components/MoviesSection'
+import EventsStrip from '@/components/EventsStrip'
+import { getUpcomingEvents, addDays } from '@/lib/events'
 import type { Movie, Showtime, Cinema } from '@/types/database'
 
 // JSON-LD for Google: WebSite + SearchAction
@@ -68,16 +70,17 @@ export default async function HomePage({
       ? dateParam
       : today
 
-  const [moviesRes, showtimesRes, cinemasRes, allDatesRes] = await Promise.all([
+  const [moviesRes, showtimesRes, cinemasRes, allDatesRes, weekEvents] = await Promise.all([
     supabase.from('movies').select('*').order('created_at', { ascending: false }),
     supabase.from('showtimes').select('*').eq('show_date', selectedDate),
-    supabase.from('cinemas').select('*').eq('active', true),
+    supabase.from('cinemas').select('*').eq('active', true).eq('venue_type', 'cinema'),
     // Get all distinct dates with showtimes in the next 7 days for the date strip
     supabase
       .from('showtimes')
       .select('show_date')
       .gte('show_date', today)
       .lte('show_date', maxDate),
+    getUpcomingEvents(supabase, today, addDays(today, 7)),
   ])
 
   const movies: Movie[] = moviesRes.data ?? []
@@ -85,7 +88,7 @@ export default async function HomePage({
   const cinemas: Cinema[] = cinemasRes.data ?? []
 
   // Deduplicate dates
-  const availableDates = [...new Set((allDatesRes.data ?? []).map(r => r.show_date))].sort()
+  const availableDates = Array.from(new Set((allDatesRes.data ?? []).map(r => r.show_date))).sort()
 
   const moviesWithShowtimes = movies
     .filter(m => showtimes.some(s => s.movie_id === m.id))
@@ -119,6 +122,7 @@ export default async function HomePage({
           availableDates={availableDates}
           today={today}
         />
+        <EventsStrip events={weekEvents} locale={locale} />
       </main>
 
       <footer className="text-center text-xs text-zinc-600 py-6 px-4">

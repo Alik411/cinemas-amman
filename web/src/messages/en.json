@@ -4,7 +4,8 @@
     "movies": "Movies",
     "cinemas": "Cinemas",
     "search": "Search",
-    "admin": "Admin"
+    "admin": "Admin",
+    "events": "Events"
   },
   "hero": {
     "title": "CineAmman",
@@ -88,5 +89,30 @@
     "success": "Success",
     "failed": "Failed",
     "partial": "Partial"
+  },
+  "events": {
+    "title": "Events in Amman",
+    "subtitle": "Theatre, music, comedy and more, coming up in Amman",
+    "all": "All",
+    "none": "No upcoming events listed yet. Check back soon!",
+    "thisWeek": "Events this week",
+    "seeAll": "See all events",
+    "book": "Book tickets",
+    "backToEvents": "All events",
+    "datesAndTimes": "Dates and times",
+    "noDates": "No upcoming dates listed.",
+    "timeTbc": "Time TBC",
+    "disclaimer": "Event details come from venue websites; check with the venue before you go.",
+    "upcomingHere": "Upcoming events",
+    "categories": {
+      "theatre": "Theatre",
+      "music": "Music",
+      "comedy": "Comedy",
+      "film": "Film",
+      "kids": "Kids",
+      "talk": "Talks",
+      "exhibition": "Exhibitions",
+      "other": "Other"
+    }
   }
 }

@@ -169,9 +169,9 @@ export default function MoviesSection({
                     {byCinema.map(({ cinema, times: cTimes }) => {
                       const cinemaName = locale === 'ar' ? cinema.name_ar : cinema.name_en
                       return (
-                        <div key={cinema.id} className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs text-zinc-400 w-40 shrink-0 truncate">{cinemaName}</span>
-                          <div className="flex flex-wrap gap-1.5">
+                        <div key={cinema.id} className="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-2">
+                          <span className="text-xs text-zinc-400 sm:w-40 sm:shrink-0 sm:pt-1 truncate">{cinemaName}</span>
+                          <div className="flex flex-wrap gap-1.5 min-w-0 flex-1">
                             {cTimes.map(st => (
                               <a
                                 key={st.id}

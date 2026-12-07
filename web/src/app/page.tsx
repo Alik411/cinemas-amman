@@ -84,7 +84,12 @@ export default async function HomePage({
   ])
 
   const movies: Movie[] = moviesRes.data ?? []
-  const showtimes: Showtime[] = showtimesRes.data ?? []
+  // Cinema-day order: shows before 6 AM (e.g. 00:30) belong to the late
+  // evening of this date, so they sort after 23:59 rather than first.
+  const cinemaDayKey = (t: string) => (t < '06:00' ? '1' : '0') + t
+  const showtimes: Showtime[] = (showtimesRes.data ?? []).sort((a, b) =>
+    cinemaDayKey(a.show_time).localeCompare(cinemaDayKey(b.show_time)),
+  )
   const cinemas: Cinema[] = cinemasRes.data ?? []
 
   // Deduplicate dates

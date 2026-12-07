@@ -887,6 +887,14 @@ def normalize_title(title: str) -> str:
     # Strip trailing screen-format suffixes: " 3D", " IMAX", " 4DX", " Taj Class"
     title = re.sub(r'\s+(?:3D|IMAX|4DX|Taj\s+Class)\s*$', '', title, flags=re.IGNORECASE).strip()
 
+    # Strip release-event tags: "Dune: Part Two Re Release", "X (Re-release)",
+    # "Spider-Man: Brand New Day - Extended Footage" and cinema-truncated
+    # forms like "...-Extended Foota". These are screenings of the same film.
+    title = re.sub(
+        r'[\s:\-–(]*\b(?:re[\s-]?release[sd]?|extended\s+foo\w*|anniversary\s+re[\s-]?release)\b\)?\s*$',
+        '', title, flags=re.IGNORECASE,
+    ).strip()
+
     # Strip " - The Tour (…)" or " - Live (…)" concert-film descriptors
     title = re.sub(r'\s+-\s+(?:The\s+)?(?:Tour|Live)[^)]*\(.*?\)\s*$', '', title, flags=re.IGNORECASE).strip()
 
@@ -1003,6 +1011,16 @@ async def save_to_supabase(
                     movie_ar_to_id[row['title_ar'].strip().lower()] = row['id']
         except Exception as e:
             print(f'  ERR Could not fetch existing movies: {e}')
+
+    # Slugs of merged-away duplicates point at the surviving movie, so the same
+    # source spelling (e.g. Grand's "Bouma") keeps resolving to it.
+    try:
+        for row in supabase.table('movie_aliases').select('slug, movie_id').execute().data or []:
+            if row['slug'] not in movie_slug_to_id:
+                movie_slug_to_id[row['slug']] = row['movie_id']
+                existing_slugs.add(row['slug'])
+    except Exception:
+        pass  # table missing (006 not applied) — aliases are an optimisation
 
     poster_map    = poster_map    or {}
     elcinema_data = elcinema_data or {}
@@ -1239,7 +1257,7 @@ def dedup_after_scrape() -> None:
 
     # Load all movies
     movies_res = supabase.table('movies').select(
-        'id,title_en,title_ar,tmdb_id,poster_url,synopsis_en,synopsis_ar,'
+        'id,slug,title_en,title_ar,tmdb_id,poster_url,synopsis_en,synopsis_ar,'
         'duration_mins,age_rating,genre_tags,trailer_youtube_id'
     ).execute()
     movies = movies_res.data or []
@@ -1268,8 +1286,11 @@ def dedup_after_scrape() -> None:
         group = [m for m in group if m['id'] not in deleted_set]
         if len(group) < 2:
             return
-        # Canonical = most showtimes; tie-break = largest id for determinism
-        canonical = max(group, key=lambda m: (counts.get(m['id'], 0), m['id']))
+        # Canonical = the record TMDB recognised (clean title + poster), then
+        # most showtimes; tie-break = largest id for determinism
+        canonical = max(group, key=lambda m: (
+            bool(m.get('tmdb_id')), bool(m.get('poster_url')), counts.get(m['id'], 0), m['id'],
+        ))
         duplicates = [m for m in group if m['id'] != canonical['id']]
 
         titles = [m['title_en'] for m in group]
@@ -1297,6 +1318,17 @@ def dedup_after_scrape() -> None:
                     supabase.table('movies').update(patch).eq('id', canonical['id']).execute()
                 except Exception:
                     pass  # Non-fatal
+
+            # Remember the duplicate's slug (and any aliases it already had) so
+            # the next scrape of that spelling resolves to the canonical movie
+            try:
+                supabase.table('movie_aliases').update({'movie_id': canonical['id']}).eq('movie_id', dup['id']).execute()
+                if dup.get('slug'):
+                    supabase.table('movie_aliases').upsert(
+                        {'slug': dup['slug'], 'movie_id': canonical['id']}, on_conflict='slug'
+                    ).execute()
+            except Exception as e:
+                print(f'    WARN Could not record alias for {dup.get("slug")}: {e}')
 
             # Delete duplicate
             try:
